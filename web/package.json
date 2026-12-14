@@ -18,5 +18,10 @@
     "@types/node": "^22.20.0",
     "astro": "7.4.7",
     "typescript": "6.0.3"
+  },
+  "overrides": {
+    "svgo": {
+      "css-what": "8.1.0"
+    }
   }
 }
