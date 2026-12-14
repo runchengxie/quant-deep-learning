@@ -1000,7 +1000,7 @@ requires-dist = [
     { name = "tomli", marker = "extra == 'dev'", specifier = ">=2.0,<3" },
     { name = "torch", marker = "sys_platform != 'linux' and sys_platform != 'win32'", specifier = ">=2.0", index = "https://pypi.org/simple" },
     { name = "torch", marker = "sys_platform == 'linux' or sys_platform == 'win32'", specifier = ">=2.0" },
-    { name = "ty", marker = "extra == 'dev'", specifier = "==0.0.105" },
+    { name = "ty", marker = "extra == 'dev'", specifier = "==1.4.0" },
 ]
 provides-extras = ["dev"]
 
