@@ -3,6 +3,10 @@ updates:
   - package-ecosystem: uv
     directory: /
     schedule: {interval: weekly}
+    groups:
+      python-patches:
+        patterns: ["*"]
+        update-types: ["patch"]
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly}
@@ -12,3 +16,6 @@ updates:
       codeql-security:
         applies-to: security-updates
         patterns: ["github/codeql-action*"]
+      action-patches:
+        patterns: ["*"]
+        update-types: ["patch"]
