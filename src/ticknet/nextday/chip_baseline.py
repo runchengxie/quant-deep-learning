@@ -254,6 +254,7 @@ def run_chip_comparison(
     max_iter: int = 200,
     min_samples_leaf: int = 40,
     evaluate_test: bool = False,
+    alpha158: Mapping[tuple[date, str], np.ndarray] | None = None,
     minute_features: Mapping[tuple[date, str], np.ndarray] | None = None,
 ) -> dict[str, Any]:
     """Fit equal-budget comparisons with no randomized internal validation split."""
@@ -275,7 +276,12 @@ def run_chip_comparison(
         "coverage": {},
         "models": {},
     }
-    matrices, result["coverage"] = _prepare_matrices(parts, features, minute_features)
+    if alpha158 is not None:
+        if features:
+            raise ValueError("choose either chip or Alpha158")
+        matrices, result["coverage"] = _alpha_matrices(parts, alpha158, minute_features)
+    else:
+        matrices, result["coverage"] = _prepare_matrices(parts, features, minute_features)
     output_dir.mkdir(parents=True, exist_ok=True)
     for feature_set, train_x in matrices["train"].items():
         if not np.isfinite(train_x).any():
@@ -333,3 +339,81 @@ def safe_json(value: Any) -> Any:
 
 
 FEATURE_SCHEMAS = {"chip": CHIP_FEATURE_NAMES, "price": PRICE_FEATURE_NAMES}
+
+
+def _alpha_key(day: date, ticker: str) -> tuple[date, str]:
+    if not isinstance(ticker, str):
+        raise ValueError("invalid Alpha158 symbol")
+    code, separator, exchange = ticker.partition(".")
+    if (
+        not code.isascii()
+        or not code.isdigit()
+        or len(code) != 6
+        or (separator and exchange not in {"SH", "SZ", "BJ"})
+    ):
+        raise ValueError("invalid Alpha158 symbol")
+    return day, code
+
+
+def load_alpha158(path: Path) -> dict[tuple[date, str], np.ndarray]:
+    """Read only the development-only Money Trees Python interchange."""
+    source = pq.ParquetFile(path)
+    schema = source.schema_arrow
+    metadata = schema.metadata or {}
+    columns = schema.names[2:]
+    expected = "33120d74215bac0f6c25cf3608a6659e090278e749eb010fea97694bbaaa7f89"
+    if (
+        schema.names[:2] != ["date", "ticker"]
+        or schema.field("date").type != pa.date32()
+        or hashlib.sha256("\n".join(columns).encode()).hexdigest() != expected
+        or metadata.get(b"moneytrees.revision") != b"07ff477aee12fc3076394b154b7c04d54e25bd17"
+        or metadata.get(b"moneytrees.timing") != b"session_close_lag1"
+        or not metadata.get(b"moneytrees.asset")
+        or not metadata.get(b"moneytrees.specs")
+    ):
+        raise ValueError("invalid Alpha158 catalog or timing contract")
+    for i in range(source.metadata.num_row_groups):
+        stats = source.metadata.row_group(i).column(0).statistics
+        if (
+            not stats
+            or not stats.has_min_max
+            or stats.null_count != 0
+            or stats.max >= ResearchProtocol().locked_begin
+        ):
+            raise ValueError("unverified or locked Alpha158 dates")
+    rows = {}
+    for batch in source.iter_batches(batch_size=8192):
+        matrix = np.column_stack([batch.column(c).to_numpy(zero_copy_only=False) for c in columns])
+        if np.isinf(matrix).any():
+            raise ValueError("infinite Alpha158 value")
+        for i, key in enumerate(
+            zip(batch.column(0).to_pylist(), batch.column(1).to_pylist(), strict=True)
+        ):
+            key = _alpha_key(*key)
+            if key in rows:
+                raise ValueError("duplicate or missing Alpha158 key")
+            rows[key] = matrix[i]
+    if not rows:
+        raise ValueError("empty Alpha158 panel")
+    return rows
+
+
+def _alpha_matrices(parts, daily, minute):
+    matrices = {}
+    coverage = {}
+    for name, items in parts.items():
+        if not items:
+            continue
+        keys = [(item.trading_date, item.symbol) for item in items]
+        alpha = np.stack(
+            [daily.get(_alpha_key(*k), np.full(158, np.nan, dtype=np.float32)) for k in keys]
+        )
+        available = np.isfinite(alpha).any(axis=1)
+        if not available.any():
+            raise ValueError(f"no matched Alpha158 rows in {name}")
+        coverage[name] = {"rows": len(keys), "available_rows": int(available.sum())}
+        matrices[name] = {"alpha158": alpha}
+        if minute is not None:
+            values = np.stack([minute[k] for k in keys])
+            matrices[name].update(minute=values, minute_alpha158=np.hstack((values, alpha)))
+    return matrices, coverage

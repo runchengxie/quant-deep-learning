@@ -155,3 +155,18 @@ Large orders are a transaction-size proxy, not verified investor identities.
 Code: [chip features](../../src/ticknet/nextday/chip_features.py),
 [HGB comparison](../../src/ticknet/nextday/chip_baseline.py), and
 [run entry point](../../scripts/run_chip_baseline.py).
+
+## Alternative daily control with Money Trees
+
+Replace `--daily-bars` with `--alpha158 PANEL.parquet` to compare Alpha158,
+minute HGB and their concatenation using the same split, candidates, prediction
+export and portfolio policy. Supply `--minute-features` for the paired comparison.
+A run without that option trains only the daily arm. The pre-2026 development
+panel must use the sorted 158 columns from
+[Money Trees](https://github.com/runchengxie/money-trees/tree/07ff477aee12fc3076394b154b7c04d54e25bd17)
+and its session-close timing receipt. This local Qlib-style family has its own
+warmup conventions. Calendar dates identify the signal session. Labels continue
+to come from formal targets. Six-digit codes match exchange-qualified tickers,
+and duplicate normalized keys fail. Missing rows stay in the candidate set as
+NaNs. Check coverage before interpreting results. The 2025 dates are already
+research-visible. No locked-period access or new investment conclusion follows.

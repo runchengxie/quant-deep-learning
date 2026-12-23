@@ -346,3 +346,43 @@ def test_cli_runs_daily_asset_through_formal_targets_features_and_artifacts(tmp_
     assert (
         json.loads(capsys.readouterr().out)["dataset_fingerprint"] == result["dataset_fingerprint"]
     )
+
+
+def test_alpha_pair_uses_formal_candidates(tmp_path):
+    from ticknet.nextday.chip_baseline import load_alpha158
+
+    targets, features = make_targets()
+    daily = {(key[0], key[1][:6]): np.full(158, value.chip[0]) for key, value in features.items()}
+    del daily[(date(2024, 1, 7), "000000")]
+    split = WalkForwardSplit.from_strings(
+        train_start="2024-01-01",
+        train_end="2024-01-06",
+        val_start="2024-01-07",
+        val_end="2024-01-12",
+        test_start="2024-01-13",
+        test_end="2024-01-18",
+    )
+    result = run_chip_comparison(
+        targets,
+        {},
+        split,
+        tmp_path,
+        fingerprint="b" * 64,
+        top_n=3,
+        top_k=1,
+        min_symbols_per_day=3,
+        max_iter=2,
+        min_samples_leaf=2,
+        alpha158=daily,
+        minute_features={k: v.price for k, v in features.items()},
+    )
+    assert result["coverage"]["val"] == {"rows": 12, "available_rows": 11}
+    assert {k: v["feature_count"] for k, v in result["models"].items()} == {
+        "alpha158": 158,
+        "minute": 5,
+        "minute_alpha158": 163,
+    }
+    for value in result["models"].values():
+        assert value["val"]["portfolio"]["evaluated_dates"] == 4
+    with pytest.raises(ValueError, match="catalog"):
+        load_alpha158(tmp_path / "minute" / "val-predictions.parquet")
