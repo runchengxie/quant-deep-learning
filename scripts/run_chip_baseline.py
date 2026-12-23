@@ -1,4 +1,4 @@
-"""Run lagged age-layer chip HGB comparisons using published daily data."""
+"""Run Money Trees Alpha158 or lagged chip HGB comparisons using published daily data."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from typing import Any
 from ticknet.nextday.chip_baseline import (
     FEATURE_SCHEMAS,
     experiment_fingerprint,
+    load_alpha158,
     load_daily_chip_bars,
     run_chip_comparison,
     safe_json,
@@ -74,9 +75,9 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
     parser.add_argument(
         "--config", type=Path, required=True, help="Existing formal minute target YAML"
     )
-    parser.add_argument(
-        "--daily-bars", type=Path, required=True, help="Published chip daily Parquet"
-    )
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--alpha158", type=Path, help="Development-only Money Trees panel")
+    inputs.add_argument("--daily-bars", type=Path, help="Published chip daily Parquet")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--warmup-days", type=int, default=300)
     parser.add_argument("--max-iter", type=int, default=200)
@@ -95,11 +96,20 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         >= ResearchProtocol().locked_begin
     ):
         raise ValueError("chip configuration reaches the locked period")
-    bars = load_daily_chip_bars(args.daily_bars, end_date=parse_date(config.end_date))
+    bars = (
+        []
+        if args.alpha158
+        else load_daily_chip_bars(args.daily_bars, end_date=parse_date(config.end_date))
+    )
+    daily = load_alpha158(args.alpha158) if args.alpha158 else None
     bundle = build_target_bundle(config)
     candidates = [target for target in bundle.targets if target.in_universe]
     keys = [(target.trading_date, target.symbol) for target in candidates]
-    features = build_lagged_chip_features(bars, keys, warmup_days=args.warmup_days)
+    features = (
+        {}
+        if daily is not None
+        else build_lagged_chip_features(bars, keys, warmup_days=args.warmup_days)
+    )
     minute = None
     minute_receipt = None
     if args.minute_features:
@@ -109,6 +119,13 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         minute = {(item.trading_date, item.symbol): item.features for item in loaded.samples}
         minute_receipt = loaded.summary()
     identity = _input_identity(args.config, bars, bundle.targets, args.warmup_days, minute_receipt)
+    if daily is not None:
+        identity.update(
+            feature_contract="moneytrees_alpha158_close_v1",
+            daily_content_fingerprint=file_sha256(args.alpha158),
+            feature_schemas={"alpha158": 158},
+            warmup_days=None,
+        )
     fingerprint = experiment_fingerprint(identity)
     result = run_chip_comparison(
         bundle.targets,
@@ -124,6 +141,7 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         min_samples_leaf=args.min_samples_leaf,
         evaluate_test=args.evaluate_test,
         minute_features=minute,
+        alpha158=daily,
     )
     result["provenance"] = {key: value for key, value in identity.items() if key != "targets"}
     result["settings"] = {
